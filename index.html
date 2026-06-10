@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RideCompare - Find the Cheapest Ride</title>
+
+  <!-- ===== Leaflet: the free map tool ===== -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    body { font-family: Arial, sans-serif; background-color: #f4f4f9; color: #333; margin: 0; padding: 20px; }
+    h1 { text-align: center; color: #4a4ae0; }
+    .subtitle { text-align: center; color: #777; margin-top: -10px; }
+
+    /* ===== The input form ===== */
+    .form-box {
+      max-width: 700px; margin: 20px auto; background: white;
+      padding: 20px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      position: relative; z-index: 1000;
+    }
+    .search-row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+    .search-row label { width: 70px; font-weight: bold; }
+
+    /* wrapper lets the suggestions dropdown sit under the input */
+    .input-wrap { position: relative; flex: 1; }
+    .input-wrap input {
+      width: 100%; padding: 10px; border: 1px solid #ccc;
+      border-radius: 6px; box-sizing: border-box;
+    }
+    .suggestions {
+      position: absolute; top: 100%; left: 0; right: 0;
+      background: white; border: 1px solid #ccc; border-top: none;
+      border-radius: 0 0 6px 6px; z-index: 2000;
+      max-height: 220px; overflow-y: auto;
+    }
+    .suggestions:empty { display: none; }
+    .suggestions div { padding: 9px 12px; cursor: pointer; font-size: 14px; border-bottom: 1px solid #f0f0f0; }
+    .suggestions div:hover { background: #f0f0ff; }
+
+    .search-row button {
+      padding: 10px 14px; background-color: #4a4ae0; color: white;
+      border: none; border-radius: 6px; cursor: pointer;
+    }
+    .search-row button:hover { background-color: #3a3ac0; }
+
+    /* The one big main search button */
+    #mainSearch {
+      width: 100%; margin-top: 16px; padding: 14px;
+      background-color: #4a4ae0; color: white; font-size: 17px;
+      border: none; border-radius: 8px; cursor: pointer;
+    }
+    #mainSearch:hover { background-color: #3a3ac0; }
+    #mainSearch:disabled { background-color: #aaa; cursor: default; }
+
+    /* ===== The map ===== */
+    #map {
+      max-width: 700px; height: 400px; margin: 20px auto;
+      border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+
+    #status { text-align: center; color: #4a4ae0; min-height: 20px; font-weight: bold; }
+
+    /* ===== The results ===== */
+    .results { display: flex; gap: 16px; max-width: 800px; margin: 20px auto; flex-wrap: wrap; }
+    .company { flex: 1; min-width: 220px; background: white; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); overflow: hidden; }
+    .company h2 { margin: 0; padding: 14px; color: white; text-align: center; font-size: 20px; }
+    .uber h2   { background-color: #000000; }
+    .ola h2    { background-color: #b8d600; color:#222; }
+    .rapido h2 { background-color: #f9c800; color:#222; }
+    .ride-row { display: flex; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid #eee; }
+    .ride-row:last-child { border-bottom: none; }
+    .price { font-weight: bold; }
+
+    .note { text-align: center; color: #999; font-size: 13px; margin-top: 20px; }
+
+    /* ===== Phone screens: keep the 3 columns side by side, just smaller ===== */
+    @media (max-width: 600px) {
+      body { padding: 10px; }
+      h1 { font-size: 24px; }
+      .form-box { padding: 14px; }
+      .search-row label { width: 50px; font-size: 13px; }
+      .search-row button { padding: 10px 10px; font-size: 13px; }
+      #map { height: 300px; }
+
+      .results { gap: 6px; }
+      .company { min-width: 0; }            /* let all three share one row */
+      .company h2 { font-size: 15px; padding: 10px 4px; }
+      .ride-row { padding: 8px 6px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🚗 RideCompare</h1>
+  <p class="subtitle">Type for suggestions, use 📍 for your location, or drag the pins</p>
+
+  <!-- ===== Search boxes with suggestion dropdowns ===== -->
+  <div class="form-box">
+    <div class="search-row">
+      <label>🟢 Pickup</label>
+      <div class="input-wrap">
+        <input type="text" id="pickup" autocomplete="off" placeholder="Type a place...">
+        <div class="suggestions" id="pickup-suggestions"></div>
+      </div>
+      <button onclick="useMyLocation()">📍 Me</button>
+    </div>
+    <div class="search-row">
+      <label>🔴 Drop</label>
+      <div class="input-wrap">
+        <input type="text" id="drop" autocomplete="off" placeholder="Type a place...">
+        <div class="suggestions" id="drop-suggestions"></div>
+      </div>
+    </div>
+
+    <!-- One main button that searches both places and shows prices -->
+    <button id="mainSearch" onclick="searchAndCompare()">🔍 Search &amp; Compare Prices</button>
+  </div>
+
+  <!-- ===== The map ===== -->
+  <div id="map"></div>
+
+  <p id="status">Type a place above to begin.</p>
+
+  <!-- ===== The price results ===== -->
+  <div class="results">
+    <div class="company uber">
+      <h2>Uber</h2>
+      <div class="ride-row"><span>Bike</span><span class="price" id="uber-bike">—</span></div>
+      <div class="ride-row"><span>Auto</span><span class="price" id="uber-auto">—</span></div>
+      <div class="ride-row"><span>Cab</span><span class="price" id="uber-cab">—</span></div>
+    </div>
+    <div class="company ola">
+      <h2>Ola</h2>
+      <div class="ride-row"><span>Bike</span><span class="price" id="ola-bike">—</span></div>
+      <div class="ride-row"><span>Auto</span><span class="price" id="ola-auto">—</span></div>
+      <div class="ride-row"><span>Cab</span><span class="price" id="ola-cab">—</span></div>
+    </div>
+    <div class="company rapido">
+      <h2>Rapido</h2>
+      <div class="ride-row"><span>Bike</span><span class="price" id="rapido-bike">—</span></div>
+      <div class="ride-row"><span>Auto</span><span class="price" id="rapido-auto">—</span></div>
+      <div class="ride-row"><span>Cab</span><span class="price" id="rapido-cab">—</span></div>
+    </div>
+  </div>
+
+  <p class="note">Distance comes from real maps. Prices are estimates based on typical fares, not live data.</p>
+
+  <script>
+    // ===== Company rates: base fare + price per km (in rupees) =====
+    const rates = {
+      uber:   { bike: { base: 25, perKm: 6 }, auto: { base: 30, perKm: 7 },   cab: { base: 50, perKm: 13 } },
+      ola:    { bike: { base: 25, perKm: 5 }, auto: { base: 30, perKm: 6.5 }, cab: { base: 50, perKm: 12 } },
+      rapido: { bike: { base: 20, perKm: 4 }, auto: { base: 25, perKm: 6 },   cab: { base: 45, perKm: 11 } }
+    };
+
+    // ===== Create the map, centred on Delhi =====
+    const map = L.map('map').setView([28.61, 77.21], 11);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+
+    // Two coloured, draggable pins (start unset — placed when you pick locations)
+    const greenPin = L.divIcon({ html: '<div style="font-size:28px">🟢</div>', iconSize: [28,28], iconAnchor: [14,28], className: '' });
+    const redPin   = L.divIcon({ html: '<div style="font-size:28px">🔴</div>', iconSize: [28,28], iconAnchor: [14,28], className: '' });
+
+    const pickupMarker = L.marker([28.6315, 77.2167], { draggable: true, icon: greenPin }).addTo(map);
+    const dropMarker   = L.marker([28.5562, 77.1000], { draggable: true, icon: redPin   }).addTo(map);
+
+    let routeLine = null;
+
+    // When a pin is dropped: update its search box address, then the route.
+    pickupMarker.on('dragend', () => onPinMoved('pickup', pickupMarker));
+    dropMarker.on('dragend',   () => onPinMoved('drop',   dropMarker));
+
+    async function onPinMoved(which, marker) {
+      const pos = marker.getLatLng();
+      setStatus("📍 Updating location...");
+      const address = await reverseGeocode(pos.lat, pos.lng);
+      document.getElementById(which).value = address;
+      updateRoute();
+    }
+
+    // Turn coordinates into a readable address (the reverse of search).
+    async function reverseGeocode(lat, lon) {
+      try {
+        const url = "https://nominatim.openstreetmap.org/reverse?format=json&lat=" + lat + "&lon=" + lon;
+        const data = await (await fetch(url)).json();
+        return data.display_name || (lat.toFixed(4) + ", " + lon.toFixed(4));
+      } catch (e) {
+        return lat.toFixed(4) + ", " + lon.toFixed(4); // fall back to numbers
+      }
+    }
+
+    // ============================================================
+    //  AUTOCOMPLETE: show suggestions as the user types
+    // ============================================================
+
+    // "Debounce": wait until the user stops typing for 350ms before
+    // asking the internet, so we don't fire a request on every keystroke.
+    function debounce(func, delay) {
+      let timer;
+      return function (...args) {
+        clearTimeout(timer);
+        timer = setTimeout(() => func(...args), delay);
+      };
+    }
+
+    // Typo-tolerant search using the free Photon engine.
+    // It forgives misspellings and missing letters, and works for partial words.
+    async function smartSearch(query, limit) {
+      const url = "https://photon.komoot.io/api/?limit=" + limit + "&q=" + encodeURIComponent(query);
+      const data = await (await fetch(url)).json();
+      // Turn each result into a simple { label, lat, lon } object.
+      return data.features.map(function (f) {
+        const p = f.properties;
+        // Build a readable label from whichever parts exist, with no duplicates.
+        const parts = [p.name, p.street, p.city, p.county, p.state, p.country];
+        const label = [...new Set(parts.filter(Boolean))].join(", ");
+        return { label: label, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+      });
+    }
+
+    // Fetch up to 5 matching places and show them in the dropdown.
+    async function showSuggestions(which) {
+      const text = document.getElementById(which).value;
+      const box = document.getElementById(which + '-suggestions');
+
+      if (text.length < 2) { box.innerHTML = ''; return; } // wait for a couple of letters
+
+      const places = await smartSearch(text, 5);
+
+      box.innerHTML = ''; // clear old suggestions
+      for (const place of places) {
+        const item = document.createElement('div');
+        item.textContent = place.label;
+        // When a suggestion is clicked, use that place.
+        item.onclick = function () {
+          document.getElementById(which).value = place.label;
+          box.innerHTML = '';
+          if (which === 'pickup') pickupMarker.setLatLng([place.lat, place.lon]);
+          else                    dropMarker.setLatLng([place.lat, place.lon]);
+          map.setView([place.lat, place.lon], 12);
+          updateRoute();
+        };
+        box.appendChild(item);
+      }
+    }
+
+    // Connect the typing event for both boxes (debounced).
+    document.getElementById('pickup').addEventListener('input', debounce(() => showSuggestions('pickup'), 350));
+    document.getElementById('drop').addEventListener('input',   debounce(() => showSuggestions('drop'),   350));
+
+    // Pressing Enter in either box runs the main search too.
+    document.getElementById('pickup').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchAndCompare(); });
+    document.getElementById('drop').addEventListener('keydown',   (e) => { if (e.key === 'Enter') searchAndCompare(); });
+
+    // Hide a dropdown when you click elsewhere on the page.
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.input-wrap')) {
+        document.getElementById('pickup-suggestions').innerHTML = '';
+        document.getElementById('drop-suggestions').innerHTML = '';
+      }
+    });
+
+    // ============================================================
+    //  SEARCH: find one typed place, return its coordinates
+    // ============================================================
+    async function geocode(name) {
+      const results = await smartSearch(name, 1); // typo-tolerant best match
+      if (results.length === 0) return null;
+      return results[0]; // { label, lat, lon }
+    }
+
+    // The ONE main button: find both places, then show prices.
+    async function searchAndCompare() {
+      const pickup = document.getElementById('pickup').value;
+      const drop   = document.getElementById('drop').value;
+      const button = document.getElementById('mainSearch');
+
+      if (!pickup || !drop) {
+        alert("Please type both a pickup and a drop location 🙂");
+        return;
+      }
+
+      // hide any open suggestion dropdowns
+      document.getElementById('pickup-suggestions').innerHTML = '';
+      document.getElementById('drop-suggestions').innerHTML = '';
+
+      button.disabled = true;
+      setStatus("🔎 Finding your locations...");
+
+      const fromCoords = await geocode(pickup);
+      const toCoords   = await geocode(drop);
+
+      if (!fromCoords || !toCoords) {
+        setStatus("⚠️ Couldn't find one of those places. Try adding the city or state.");
+        button.disabled = false;
+        return;
+      }
+
+      pickupMarker.setLatLng([fromCoords.lat, fromCoords.lon]);
+      dropMarker.setLatLng([toCoords.lat, toCoords.lon]);
+
+      // Autocorrect: replace what was typed with the proper place names.
+      document.getElementById('pickup').value = fromCoords.label;
+      document.getElementById('drop').value   = toCoords.label;
+
+      await updateRoute();   // draws route, measures distance, fills prices
+      button.disabled = false;
+    }
+
+    // ============================================================
+    //  LIVE LOCATION: use the device's current position
+    // ============================================================
+    function useMyLocation() {
+      if (!navigator.geolocation) {
+        setStatus("⚠️ Your browser doesn't support location.");
+        return;
+      }
+      setStatus("📍 Getting your location... (click Allow if asked)");
+
+      navigator.geolocation.getCurrentPosition(
+        async function (position) {
+          const lat = position.coords.latitude;
+          const lon = position.coords.longitude;
+          pickupMarker.setLatLng([lat, lon]);
+          map.setView([lat, lon], 14);
+
+          // Turn the coordinates back into an address to show in the box.
+          document.getElementById('pickup').value = await reverseGeocode(lat, lon);
+
+          updateRoute();
+        },
+        function () {
+          setStatus("⚠️ Couldn't get your location. Please allow it, or type a place instead.");
+        }
+      );
+    }
+
+    // ============================================================
+    //  ROUTE + PRICES
+    // ============================================================
+    async function updateRoute() {
+      const from = pickupMarker.getLatLng();
+      const to   = dropMarker.getLatLng();
+
+      setStatus("📏 Measuring the route...");
+      try {
+        const url = "https://router.project-osrm.org/route/v1/driving/"
+                  + from.lng + "," + from.lat + ";" + to.lng + "," + to.lat
+                  + "?overview=full&geometries=geojson";
+        const data = await (await fetch(url)).json();
+        const route = data.routes[0];
+
+        if (routeLine) map.removeLayer(routeLine);
+        routeLine = L.geoJSON(route.geometry, { style: { color: '#4a4ae0', weight: 5 } }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+
+        const distance = route.distance / 1000;
+        updatePrices(distance);
+        setStatus("✅ Distance: " + distance.toFixed(1) + " km");
+      } catch (error) {
+        setStatus("⚠️ Couldn't measure that route. Check your internet and try again.");
+      }
+    }
+
+    function updatePrices(distance) {
+      function price(rate) { return "₹" + Math.round(rate.base + rate.perKm * distance); }
+      for (const company of ['uber', 'ola', 'rapido']) {
+        document.getElementById(company + '-bike').textContent = price(rates[company].bike);
+        document.getElementById(company + '-auto').textContent = price(rates[company].auto);
+        document.getElementById(company + '-cab').textContent  = price(rates[company].cab);
+      }
+    }
+
+    function setStatus(message) {
+      document.getElementById('status').textContent = message;
+    }
+
+    // Draw the starting route right away.
+    updateRoute();
+  </script>
+
+</body>
+</html>
